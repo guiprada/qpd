@@ -208,6 +208,18 @@ function qpd_table.deep_clone(source, dest)
 	return dest
 end
 
+function qpd_table.shallow_clone(source)
+	local dest = {}
+	local mt = getmetatable(source)
+	if mt then
+		setmetatable(dest, mt)
+	end
+	for k, v in pairs(source) do
+		dest[k] = v
+	end
+	return dest
+end
+
 function qpd_table.print(this_table)
 	for key, value in pairs(this_table) do
 		if type(value) == "table" then
