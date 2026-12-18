@@ -666,7 +666,7 @@ function _Genome:_init_unique_layers()
 		unique_layers[#unique_layers + 1] = layer
 	end
 
-	-- table.sort(unique_layers)
+	table.sort(unique_layers)
 
 	self._unique_layers = unique_layers
 end
