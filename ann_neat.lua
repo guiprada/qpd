@@ -913,6 +913,16 @@ function _Genome:add_link(chance_loopback)
 	self:create_link(selected_input_neuron, selected_output_neuron, innovation_id)
 end
 
+-- Counts how many times add_neuron failed to find a qualifying link.
+-- Printed by ANN.report_add_neuron_failures() at run end.
+local _add_neuron_failures = 0
+function ANN.report_add_neuron_failures()
+	if _add_neuron_failures > 0 then
+		print(string.format("[ann_neat] WARNING: add_neuron found no qualifying link %d time(s) -- structural mutation was silently skipped", _add_neuron_failures))
+	end
+	return _add_neuron_failures
+end
+
 function _Genome:add_neuron()
 	local chosen_link
 	-- if the genome is smaller than threshold we select with a bias towards older links to avoid a chaining effect
@@ -921,11 +931,13 @@ function _Genome:add_neuron()
 	if self:get_gene_count() < size_threshold then
 		-- choose a link with a bias towards the older links in the genome
 		-- ChosenLink = RandInt(0, NumGenes()-1-(int)sqrt(NumGenes()));
+		-- Guard: when n_links is 1, n_links - floor(sqrt(n_links)) = 0, giving
+		-- random(1, 0) which is an inverted range.  Clamp upper bound to n_links.
 		local tries = MAX_NEURON_TRIES
 		while (tries > 0) do
 			local n_links = #self._links
-			local chosen_link_index = qpd_random.random(1, n_links - math.floor(math.sqrt(n_links)))
-			chosen_link_index = (chosen_link_index >= 1) and chosen_link_index or 1
+			local upper = math.max(1, n_links - math.floor(math.sqrt(n_links)))
+			local chosen_link_index = qpd_random.random(1, upper)
 			chosen_link = self._links[chosen_link_index]
 
 			-- link has to be enabled, not recurrent and does not have a bias input neuron
@@ -1000,6 +1012,8 @@ function _Genome:add_neuron()
 
 		self:_sort_genes()
 		self:_init_unique_layers()
+	else
+		_add_neuron_failures = _add_neuron_failures + 1
 	end
 end
 
