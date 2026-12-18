@@ -170,14 +170,24 @@ function pop_io.save(run_dir, genetic_population)
 		count                   = genetic_population._count,
 	}
 
+	-- Write to a .tmp file first, then rename into place atomically.
+	-- A direct open("w") truncates the file before writing; a crash or full
+	-- disk mid-write leaves a 0-byte population.lua with the last good one gone.
+	-- os.rename on the same filesystem is atomic (single directory entry swap).
 	local path = run_dir .. "/population.lua"
-	local file, err = io.open(path, "w")
+	local tmp  = path .. ".tmp"
+	local file, err = io.open(tmp, "w")
 	if not file then
-		print("[ERROR] population_io.save: cannot open " .. path .. ": " .. tostring(err))
+		print("[ERROR] population_io.save: cannot open " .. tmp .. ": " .. tostring(err))
 		return false
 	end
 	_write_table(file, snapshot)
 	file:close()
+	local ok, rename_err = os.rename(tmp, path)
+	if not ok then
+		print("[ERROR] population_io.save: rename failed: " .. tostring(rename_err))
+		return false
+	end
 	print(string.format("[pop_io] saved  gen=%d  species=%d  history=%d  -> %s",
 		math.floor(genetic_population._count / math.max(genetic_population._active_size, 1)),
 		#species_data, #history_data, path))
