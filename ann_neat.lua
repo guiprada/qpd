@@ -112,7 +112,10 @@ function _Link_Gene:is_enabled()
 end
 
 function _Link_Gene:set_enabled(value)
-	self._enabled = value or true
+	-- `value or true` cannot store false in Lua (`false or true` is true).
+	-- A bare set_enabled() still defaults to enabled.
+	if value == nil then value = true end
+	self._enabled = value
 end
 
 function _Link_Gene:get_input_neuron()
