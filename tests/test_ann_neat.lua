@@ -17,6 +17,10 @@ end
 local runner = require "runner"
 local ANN    = require "qpd.ann_neat"
 
+-- qpd.random seeds from os.time() on load, so results would change every
+-- second. Fix the seed so a failure always reproduces.
+require("qpd.random").seed(12345)
+
 local t = runner.new("ann_neat")
 
 -- ---- helpers ----
@@ -61,8 +65,10 @@ link:set_enabled()
 t:eq(link:is_enabled(), true, "bare set_enabled() still defaults to enabled")
 
 -- ---- add_neuron replaces the link it splits ----
--- A fully connected 2-in/1-out genome: every link qualifies for a split, so
--- each call adds exactly one hidden neuron and must disable exactly one link.
+-- Each successful split adds one hidden neuron and must disable exactly one
+-- link. A call can legitimately add nothing: add_neuron makes MAX_NEURON_TRIES
+-- random picks, and in a small genome it favours old links, which earlier
+-- splits have disabled. So count the splits that happened, not the calls.
 
 local genome = make_ann(2, 1):get_genome()
 t:eq(count_disabled(genome), 0, "add_neuron: fresh genome has no disabled links")
@@ -71,7 +77,8 @@ local SPLITS = 5
 for _ = 1, SPLITS do genome:add_neuron() end
 
 local hidden = count_hidden(genome)
-t:eq(hidden, SPLITS, "add_neuron: one hidden neuron per call")
+t:ok(hidden >= 1 and hidden <= SPLITS,
+	string.format("add_neuron: between 1 and %d hidden neurons  (got %d)", SPLITS, hidden))
 t:eq(count_disabled(genome), hidden, "add_neuron: one disabled link per hidden neuron")
 
 -- ---- serialize / from_data round-trips disabled links ----
@@ -81,7 +88,7 @@ local saved_disabled = 0
 for _, ld in ipairs(saved.links) do
 	if not ld.enabled then saved_disabled = saved_disabled + 1 end
 end
-t:eq(saved_disabled, SPLITS, "serialize: writes the disabled links")
+t:eq(saved_disabled, hidden, "serialize: writes the disabled links")
 
 local loaded = ANN.from_genome_data(saved):get_genome()
 t:eq(#loaded._links, #genome._links, "from_data: same link count")
