@@ -1,0 +1,110 @@
+-- Tests for ann_neat.lua: enabling and disabling link genes.
+--
+-- Regression tests for a71fa81. `self._enabled = value or true` cannot store
+-- false in Lua (`false or true` is true), so set_enabled(false) silently did
+-- nothing: add_neuron kept the link it had split beside the new two-hop path,
+-- and from_data resurrected saved disabled links.
+
+-- ann_neat only uses gamestate to switch to an error screen; stub it so a
+-- failure raises a Lua error here rather than needing LÖVE.
+package.preload["qpd.gamestate"] = function()
+	return {
+		switch = function(name) error("gamestate.switch(\"" .. tostring(name) .. "\") called") end,
+		register = function() end,
+	}
+end
+
+local runner = require "runner"
+local ANN    = require "qpd.ann_neat"
+
+local t = runner.new("ann_neat")
+
+-- ---- helpers ----
+
+local function make_ann(n_in, n_out)
+	return ANN:new_genome(
+		n_in,  "identity", nil,
+		n_out, "tanh",     nil,
+		nil, true,  -- fully connected
+		"tanh", nil)
+end
+
+local function count_disabled(genome)
+	local n = 0
+	for _, link in ipairs(genome._links) do
+		if not link:is_enabled() then n = n + 1 end
+	end
+	return n
+end
+
+local function count_hidden(genome)
+	local n = 0
+	for _, neuron in ipairs(genome._neurons) do
+		if neuron:get_neuron_type() == "hidden" then n = n + 1 end
+	end
+	return n
+end
+
+-- ---- set_enabled stores what it is given ----
+
+local link = make_ann(2, 1):get_genome()._links[1]
+t:ok(link:is_enabled() == true, "new link starts enabled")
+
+link:set_enabled(false)
+t:eq(link:is_enabled(), false, "set_enabled(false) disables the link")
+
+link:set_enabled(true)
+t:eq(link:is_enabled(), true, "set_enabled(true) re-enables the link")
+
+link:set_enabled(false)
+link:set_enabled()
+t:eq(link:is_enabled(), true, "bare set_enabled() still defaults to enabled")
+
+-- ---- add_neuron replaces the link it splits ----
+-- A fully connected 2-in/1-out genome: every link qualifies for a split, so
+-- each call adds exactly one hidden neuron and must disable exactly one link.
+
+local genome = make_ann(2, 1):get_genome()
+t:eq(count_disabled(genome), 0, "add_neuron: fresh genome has no disabled links")
+
+local SPLITS = 5
+for _ = 1, SPLITS do genome:add_neuron() end
+
+local hidden = count_hidden(genome)
+t:eq(hidden, SPLITS, "add_neuron: one hidden neuron per call")
+t:eq(count_disabled(genome), hidden, "add_neuron: one disabled link per hidden neuron")
+
+-- ---- serialize / from_data round-trips disabled links ----
+
+local saved = genome:serialize()
+local saved_disabled = 0
+for _, ld in ipairs(saved.links) do
+	if not ld.enabled then saved_disabled = saved_disabled + 1 end
+end
+t:eq(saved_disabled, SPLITS, "serialize: writes the disabled links")
+
+local loaded = ANN.from_genome_data(saved):get_genome()
+t:eq(#loaded._links, #genome._links, "from_data: same link count")
+t:eq(count_disabled(loaded), count_disabled(genome), "from_data: same disabled count")
+
+local by_id = {}
+for _, l in ipairs(loaded._links) do by_id[l:get_id()] = l end
+local mismatches = 0
+for _, l in ipairs(genome._links) do
+	local other = by_id[l:get_id()]
+	if not other or other:is_enabled() ~= l:is_enabled() then
+		mismatches = mismatches + 1
+	end
+end
+t:eq(mismatches, 0, "from_data: every link keeps its enabled state")
+
+-- from_data on its own, with a disabled link written straight into the data:
+-- the two bugs masked each other (nothing wrote a disabled link), so this
+-- checks the load path without relying on add_neuron.
+
+local data = make_ann(2, 1):get_genome():serialize()
+data.links[1].enabled = false
+local restored = ANN.from_genome_data(data):get_genome()
+t:eq(count_disabled(restored), 1, "from_data: restores a saved disabled link")
+
+return t:summary()

@@ -33,6 +33,7 @@ qpd/               ← library root (use as a git submodule or copy)
 ├── templates/       ← gamestate template
 ├── widgets/         ← UI widgets (cell_box, file_picker, fps, ...)
 ├── template/        ← starter project scaffolding
+├── tests/           ← unit tests (plain Lua, no LÖVE needed)
 ├── inflate.lua      ← create a new project (Linux/macOS, requires Lua)
 ├── inflate.sh       ← create a new project (Linux/macOS, requires bash)
 └── inflate.bat      ← create a new project (Windows)
@@ -86,3 +87,13 @@ local camera    = require "qpd.camera"
 local gamestate = require "qpd.gamestate"
 local qpd_table = require "qpd.table"
 ```
+
+## Running the tests
+
+The unit tests run under plain Lua or LuaJIT; LÖVE is not needed. From the repository root:
+
+```bash
+luajit tests/run_tests.lua
+```
+
+The script exits non-zero if any test fails. To add a suite, put a `test_<name>.lua` file in `tests/` that returns its failure count, and list it in `tests/run_tests.lua`.
