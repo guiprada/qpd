@@ -9,7 +9,6 @@ local ann_activation_functions = require "qpd.ann_activation_functions"
 
 local MAX_LOOPBACK_LINK_TRIES = 5
 local MAX_LINK_TRIES = 10
-local MAX_NEURON_TRIES = 5
 
 local Innovation_manager -- create singleton instance, will be initialized after _Innovation_manager implementation
 
@@ -877,9 +876,9 @@ function _Genome:add_link(chance_loopback)
 			local neuron_index = qpd_random.random(#self._neurons)
 			if 	self._neurons[neuron_index]:get_neuron_type() ~= "input" and
 				self._neurons[neuron_index]:get_neuron_type() ~= "bias" and
-				self._neurons[neuron_index]:is_loopback() then
+				not self._neurons[neuron_index]:is_loopback() then
 
-				innovation_id = Innovation_manager:get_link_innovation_id(self._neurons[neuron_index]:get_id(), self._neurons[neuron_index]:get_id())
+				innovation_id = Innovation_manager:get_link_innovation_id(self._neurons[neuron_index], self._neurons[neuron_index])
 				if not self:_has_link(innovation_id) then
 					tries = 0
 					local selected_neuron = self._neurons[neuron_index]
@@ -905,7 +904,7 @@ function _Genome:add_link(chance_loopback)
 				if not self:_has_link(innovation_id) then
 					tries = 0
 					selected_input_neuron = self._neurons[input_neuron_index]
-					selected_output_neuron = self._neurons[input_neuron_index]
+					selected_output_neuron = self._neurons[output_neuron_index]
 				end
 			else
 				tries = tries - 1
@@ -931,45 +930,30 @@ function _Genome:add_neuron()
 	-- if the genome is smaller than threshold we select with a bias towards older links to avoid a chaining effect
 	local size_threshold = self:get_n_inputs() + self:get_n_outputs() + 5
 
-	if self:get_gene_count() < size_threshold then
-		-- choose a link with a bias towards the older links in the genome
-		-- ChosenLink = RandInt(0, NumGenes()-1-(int)sqrt(NumGenes()));
-		-- Guard: when n_links is 1, n_links - floor(sqrt(n_links)) = 0, giving
-		-- random(1, 0) which is an inverted range.  Clamp upper bound to n_links.
-		local tries = MAX_NEURON_TRIES
-		while (tries > 0) do
-			local n_links = #self._links
-			local upper = math.max(1, n_links - math.floor(math.sqrt(n_links)))
-			local chosen_link_index = qpd_random.random(1, upper)
-			chosen_link = self._links[chosen_link_index]
-
-			-- link has to be enabled, not recurrent and does not have a bias input neuron
-			local input_neuron = chosen_link:get_input_neuron()
-			if	chosen_link:is_enabled() and
-				(not chosen_link:is_recurrent()) and
-				input_neuron:get_neuron_type() ~= "bias" then
-					break
-			else
-				chosen_link = nil
-			end
-			tries = tries - 1
+	-- collect the links that can be split: enabled, not recurrent and without a
+	-- bias input neuron. self._links is kept in innovation order, so splittable
+	-- is too, and its low indices are still the oldest links.
+	-- This replaced MAX_NEURON_TRIES random picks over all links: once
+	-- set_enabled(false) worked, every split left a disabled link in the pool,
+	-- the older-link bias kept picking them, and a call could add nothing.
+	local splittable = {}
+	for _, link in ipairs(self._links) do
+		if	link:is_enabled() and
+			(not link:is_recurrent()) and
+			link:get_input_neuron():get_neuron_type() ~= "bias" then
+				table.insert(splittable, link)
 		end
-	else
-		local tries = MAX_NEURON_TRIES
-		while (tries > 0) do
-			local n_links = #self._links
-			chosen_link = self._links[qpd_random.random(1, n_links)]
+	end
 
-			-- link has to be enabled, not recurrent and does not have a bias input neuron
-			local input_neuron = chosen_link:get_input_neuron()
-			if 	chosen_link:is_enabled() and
-				(not chosen_link:is_recurrent()) and
-				input_neuron:get_neuron_type() ~= "bias" then
-					break
-			else
-				chosen_link = nil
-			end
-			tries = tries - 1
+	if #splittable > 0 then
+		if self:get_gene_count() < size_threshold then
+			-- choose a link with a bias towards the older links in the genome
+			-- ChosenLink = RandInt(0, NumGenes()-1-(int)sqrt(NumGenes()));
+			-- Guard: with 1 link, n - floor(sqrt(n)) = 0 would give random(1, 0).
+			local upper = math.max(1, #splittable - math.floor(math.sqrt(#splittable)))
+			chosen_link = splittable[qpd_random.random(1, upper)]
+		else
+			chosen_link = splittable[qpd_random.random(1, #splittable)]
 		end
 	end
 

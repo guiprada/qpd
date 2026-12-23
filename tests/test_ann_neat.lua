@@ -1,4 +1,4 @@
--- Tests for ann_neat.lua: enabling and disabling link genes.
+-- Tests for ann_neat.lua: link enabling, add_neuron, add_link, compatibility.
 --
 -- Regression tests for a71fa81. `self._enabled = value or true` cannot store
 -- false in Lua (`false or true` is true), so set_enabled(false) silently did
@@ -65,10 +65,10 @@ link:set_enabled()
 t:eq(link:is_enabled(), true, "bare set_enabled() still defaults to enabled")
 
 -- ---- add_neuron replaces the link it splits ----
--- Each successful split adds one hidden neuron and must disable exactly one
--- link. A call can legitimately add nothing: add_neuron makes MAX_NEURON_TRIES
--- random picks, and in a small genome it favours old links, which earlier
--- splits have disabled. So count the splits that happened, not the calls.
+-- A fully connected 2-in/1-out genome has splittable links on every call
+-- (each split adds two new enabled links), so each call must add exactly one
+-- hidden neuron and disable exactly one link. Before add_neuron collected the
+-- splittable links first, it made 5 random picks and could add nothing.
 
 local genome = make_ann(2, 1):get_genome()
 t:eq(count_disabled(genome), 0, "add_neuron: fresh genome has no disabled links")
@@ -77,9 +77,20 @@ local SPLITS = 5
 for _ = 1, SPLITS do genome:add_neuron() end
 
 local hidden = count_hidden(genome)
-t:ok(hidden >= 1 and hidden <= SPLITS,
-	string.format("add_neuron: between 1 and %d hidden neurons  (got %d)", SPLITS, hidden))
+t:eq(hidden, SPLITS, "add_neuron: exactly one hidden neuron per call")
 t:eq(count_disabled(genome), hidden, "add_neuron: one disabled link per hidden neuron")
+
+-- The old random-pick version missed on only a few percent of calls, so one
+-- genome can pass by luck. 50 genomes of 20 splits each: the old code left at
+-- least one short on ~28% of seeds PER GENOME, so all 50 passing by luck is
+-- effectively impossible.
+local short = 0
+for _ = 1, 50 do
+	local g = make_ann(2, 1):get_genome()
+	for _ = 1, 20 do g:add_neuron() end
+	if count_hidden(g) ~= 20 or count_disabled(g) ~= 20 then short = short + 1 end
+end
+t:eq(short, 0, "add_neuron: 50 genomes x 20 calls all get exactly 20 splits")
 
 -- ---- serialize / from_data round-trips disabled links ----
 
@@ -113,6 +124,62 @@ local data = make_ann(2, 1):get_genome():serialize()
 data.links[1].enabled = false
 local restored = ANN.from_genome_data(data):get_genome()
 t:eq(count_disabled(restored), 1, "from_data: restores a saved disabled link")
+
+-- ---- add_link ----
+-- create_link re-sorts self._links, so the new link is not at the end: find
+-- it by diffing the sets of link ids before and after the call.
+
+local function link_ids(g)
+	local ids = {}
+	for _, l in ipairs(g._links) do ids[l:get_id()] = l end
+	return ids
+end
+
+local function new_links(g, call)
+	local before = link_ids(g)
+	call()
+	local added = {}
+	for id, l in pairs(link_ids(g)) do
+		if not before[id] then added[#added + 1] = l end
+	end
+	return added
+end
+
+-- A genome with hidden neurons, so forward links have somewhere to go.
+local host = make_ann(3, 2):get_genome()
+for _ = 1, 4 do host:add_neuron() end
+
+local forward_added, forward_self, forward_into_input = 0, 0, 0
+for _ = 1, 30 do
+	for _, l in ipairs(new_links(host, function() host:add_link(0) end)) do
+		forward_added = forward_added + 1
+		if l:get_input_neuron():get_id() == l:get_output_neuron():get_id() then
+			forward_self = forward_self + 1
+		end
+		if l:get_output_neuron():get_neuron_type() == "input" then
+			forward_into_input = forward_into_input + 1
+		end
+	end
+end
+t:ok(forward_added > 0, "add_link: forward calls add links  (added " .. forward_added .. ")")
+t:eq(forward_self, 0, "add_link: forward links never connect a neuron to itself")
+t:eq(forward_into_input, 0, "add_link: forward links never end on an input neuron")
+
+local loop_host = make_ann(3, 2):get_genome()
+for _ = 1, 4 do loop_host:add_neuron() end
+local loop_added, loop_bad = 0, 0
+for _ = 1, 30 do
+	for _, l in ipairs(new_links(loop_host, function() loop_host:add_link(1) end)) do
+		loop_added = loop_added + 1
+		local n = l:get_input_neuron()
+		if n:get_id() ~= l:get_output_neuron():get_id() or not l:is_recurrent()
+			or not n:is_loopback() or n:get_neuron_type() == "input" then
+			loop_bad = loop_bad + 1
+		end
+	end
+end
+t:ok(loop_added > 0, "add_link: loopback calls add links  (added " .. loop_added .. ")")
+t:eq(loop_bad, 0, "add_link: loopbacks are recurrent self-links on marked, non-input neurons")
 
 -- ---- get_compatibility_score (BUCKLAND, 387) ----
 -- score = excess/longest + disjoint/longest + 0.4 * weight_difference/matched,
