@@ -114,4 +114,73 @@ data.links[1].enabled = false
 local restored = ANN.from_genome_data(data):get_genome()
 t:eq(count_disabled(restored), 1, "from_data: restores a saved disabled link")
 
+-- ---- get_compatibility_score (BUCKLAND, 387) ----
+-- score = excess/longest + disjoint/longest + 0.4 * weight_difference/matched,
+-- with excess and disjoint factors of 1. Since both factors are 1, the score
+-- only needs the count of UNMATCHED genes, which a set comparison of gene ids
+-- gives independently of the implementation's walk. Neurons and links are
+-- matched within their own lists; weight difference sums |activation_response|
+-- differences for neurons and |weight| differences for links.
+
+local function expected_score(a, b)
+	local unmatched, matched, weight_difference = 0, 0, 0
+	local function walk(list_a, list_b, value)
+		local by_id = {}
+		for _, g in ipairs(list_b) do by_id[g:get_id()] = g end
+		local seen = {}
+		for _, g in ipairs(list_a) do
+			local other = by_id[g:get_id()]
+			if other then
+				matched = matched + 1
+				weight_difference = weight_difference + math.abs(value(g) - value(other))
+				seen[g:get_id()] = true
+			else
+				unmatched = unmatched + 1
+			end
+		end
+		for _, g in ipairs(list_b) do
+			if not seen[g:get_id()] then unmatched = unmatched + 1 end
+		end
+	end
+	walk(a._neurons, b._neurons, function(g) return g:get_activation_response() end)
+	walk(a._links, b._links, function(g) return g:get_weight() end)
+	local longest = math.max(a:get_gene_count(), b:get_gene_count())
+	local weight_term = matched > 0 and 0.4 * weight_difference / matched or 0
+	return unmatched / longest + weight_term
+end
+
+local function close(x, y) return math.abs(x - y) < 1e-9 end
+
+local base = make_ann(3, 2):get_genome()
+t:eq(base:get_compatibility_score(base), 0, "compatibility: a genome scores 0 against itself")
+
+local grown = make_ann(3, 2):get_genome()
+for _ = 1, 6 do grown:add_neuron(); grown:add_link(0) end
+for _, l in ipairs(grown._links) do l:mutate(1, 0.2) end
+
+local got, want = base:get_compatibility_score(grown), expected_score(base, grown)
+t:ok(close(got, want), string.format("compatibility: matches Buckland's formula  (got %.6f, want %.6f)", got, want))
+t:ok(close(got, grown:get_compatibility_score(base)), "compatibility: symmetric")
+
+-- A much bigger genome: mostly excess genes, which must be normalised by the
+-- longest genome rather than counted raw (the old formula grew by ~1 per gene).
+local big = make_ann(3, 2):get_genome()
+for _ = 1, 30 do big:add_neuron(); big:add_link(0) end
+got, want = base:get_compatibility_score(big), expected_score(base, big)
+t:ok(close(got, want) and got < 2,
+	string.format("compatibility: excess is normalised, not counted raw  (got %.4f, want %.4f)", got, want))
+
+-- Two genomes that share no gene: the weight term must be 0, not 0/0 = NaN.
+local disjoint_data = base:serialize()
+for _, nd in ipairs(disjoint_data.neurons) do nd.id = nd.id + 100000 end
+for _, ld in ipairs(disjoint_data.links) do
+	ld.id = ld.id + 100000
+	ld.input_neuron_id = ld.input_neuron_id + 100000
+	ld.output_neuron_id = ld.output_neuron_id + 100000
+end
+local stranger = ANN.from_genome_data(disjoint_data):get_genome()
+local s = base:get_compatibility_score(stranger)
+t:ok(s == s, "compatibility: no shared genes gives a number, not NaN  (got " .. tostring(s) .. ")")
+t:ok(close(s, 2), string.format("compatibility: no shared genes scores 2  (got %s)", tostring(s)))
+
 return t:summary()

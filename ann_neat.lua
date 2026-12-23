@@ -1124,9 +1124,19 @@ function _Genome:get_compatibility_score(other)
 		longest_length = other:get_gene_count()
 	end
 
-	local score = 	((disjoint_factor * n_disjoint) / longest_length) +
-					((excess_factor * n_excess) + (matched_factor * n_matched) / longest_length) +
-					((matched_factor * acc_weight_difference) / n_matched)
+	-- BUCKLAND, 387: excess and disjoint are normalised by the longest genome,
+	-- weight difference is averaged over matched genes. This was mis-
+	-- parenthesised: excess was not normalised (each excess gene added 1.0, so
+	-- distance grew with genome size) and an extra matched_factor * n_matched /
+	-- longest_length term made shared genes INCREASE distance (a genome scored
+	-- 0.4 against itself).
+	local weight_term = 0
+	if n_matched > 0 then -- no shared genes: 0/0 would be NaN
+		weight_term = (matched_factor * acc_weight_difference) / n_matched
+	end
+	local score = 	((excess_factor * n_excess) / longest_length) +
+					((disjoint_factor * n_disjoint) / longest_length) +
+					weight_term
 	return score
 end
 
