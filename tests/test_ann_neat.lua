@@ -64,6 +64,17 @@ link:set_enabled(false)
 link:set_enabled()
 t:eq(link:is_enabled(), true, "bare set_enabled() still defaults to enabled")
 
+-- ---- set_loopback stores what it is given ----
+-- It had the same `value or true` bug as set_enabled.
+
+local neuron = make_ann(2, 1):get_genome()._neurons[1]
+neuron:set_loopback(true)
+t:eq(neuron:is_loopback(), true, "set_loopback(true) marks the neuron")
+neuron:set_loopback(false)
+t:eq(neuron:is_loopback(), false, "set_loopback(false) clears the mark")
+neuron:set_loopback()
+t:eq(neuron:is_loopback(), true, "bare set_loopback() still defaults to true")
+
 -- ---- add_neuron replaces the link it splits ----
 -- A fully connected 2-in/1-out genome has splittable links on every call
 -- (each split adds two new enabled links), so each call must add exactly one

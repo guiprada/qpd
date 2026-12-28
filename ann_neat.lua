@@ -264,7 +264,10 @@ function _Neuron_Gene:get_y()
 end
 
 function _Neuron_Gene:set_loopback(value)
-	self._loopback = value or true
+	-- `value or true` cannot store false in Lua (`false or true` is true), the
+	-- same bug set_enabled had. A bare set_loopback() still defaults to true.
+	if value == nil then value = true end
+	self._loopback = value
 end
 
 function _Neuron_Gene:is_loopback()
