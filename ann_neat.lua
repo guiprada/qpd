@@ -112,9 +112,11 @@ end
 
 function _Link_Gene:set_enabled(value)
 	-- `value or true` cannot store false in Lua (`false or true` is true).
-	-- A bare set_enabled() still defaults to enabled.
-	if value == nil then value = true end
-	self._enabled = value
+	-- `value ~= false` is true for true and nil (a bare set_enabled() still
+	-- defaults to enabled) and false only for false. Equivalent long form:
+	-- if value == nil then value = true end
+	-- self._enabled = value
+	self._enabled = value ~= false
 end
 
 function _Link_Gene:get_input_neuron()
@@ -265,9 +267,12 @@ end
 
 function _Neuron_Gene:set_loopback(value)
 	-- `value or true` cannot store false in Lua (`false or true` is true), the
-	-- same bug set_enabled had. A bare set_loopback() still defaults to true.
-	if value == nil then value = true end
-	self._loopback = value
+	-- same bug set_enabled had. `value ~= false` is true for true and nil (a
+	-- bare set_loopback() still defaults to true) and false only for false.
+	-- Equivalent long form:
+	-- if value == nil then value = true end
+	-- self._loopback = value
+	self._loopback = value ~= false
 end
 
 function _Neuron_Gene:is_loopback()
