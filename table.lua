@@ -146,7 +146,8 @@ function qpd_table.read_from_conf(filepath, separator)
 		new_table = nil
 	else
 		for line in file:lines() do
-			if line ~= "" then
+			-- Skip blank lines and Lua-style comments.
+			if line ~= "" and not line:match("^%s*%-%-") then
 				local key, value =  string.match(line, match_string)
 				key = tonumber(key) or key
 
