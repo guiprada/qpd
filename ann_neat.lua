@@ -1279,12 +1279,16 @@ function ANN:crossover(mom, dad, mutate_chance, mutate_percentage, chance_add_ne
 	return new_ann
 end
 
-function ANN:speciate(species, threshold)
+function ANN:speciate(species, threshold, force_new)
+	-- force_new: skip the compatibility check and always found a new species
+	-- with this ANN as leader. population_io.restore relies on it, so each
+	-- saved species comes back as its own species even when two saved
+	-- leaders are closer than threshold.
 	local ann_specie
 	local closest_compatibility
 	local closest_specie
 
-	for i = 1, #species do
+	for i = 1, force_new and 0 or #species do
 		local this_specie = species[i]
 		if this_specie then
 			local this_compatibility = this_specie:get_compatibility_score(self)

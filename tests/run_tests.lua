@@ -25,6 +25,7 @@ end)
 
 local suites = {
 	"test_ann_neat",
+	"test_population_io",
 }
 
 local total_failures = 0

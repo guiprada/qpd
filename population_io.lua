@@ -235,7 +235,9 @@ function pop_io.restore(genetic_population, data)
 		for _, sp_data in ipairs(data.species) do
 			local leader_ann = ann_from(sp_data.leader_genome)
 
-			-- speciate() with force_new=true always creates a fresh _Species.
+			-- speciate() with force_new=true always creates a fresh _Species, so
+			-- each saved species comes back on its own even if two leaders are
+			-- closer than the threshold.
 			local new_specie = leader_ann:speciate(
 				genetic_population:get_species(),
 				genetic_population._specie_threshold,
@@ -249,7 +251,8 @@ function pop_io.restore(genetic_population, data)
 				id_map[sp_data.id] = sp_obj:get_id()
 			end
 
-			-- Restore species history (IDs will be converted after the loop).
+			-- Restore species history. Every entry belongs to this species, so it
+			-- takes the species' new ID.
 			if sp_obj then
 				sp_obj._history             = {}
 				sp_obj._history_fitness_sum = sp_data.history_fitness_sum
@@ -258,38 +261,50 @@ function pop_io.restore(genetic_population, data)
 					sp_obj._history[#sp_obj._history+1] = {
 						_fitness   = he.fitness,
 						_genome    = ann:get_genome(),
-						_specie_id = he.specie_id,  -- converted below
+						_specie_id = sp_obj:get_id(),
 					}
-				end
-			end
-		end
-
-		-- Convert old → new IDs in all species-level history entries.
-		for _, sp in pairs(genetic_population._species) do
-			if sp and sp._history then
-				for _, he in ipairs(sp._history) do
-					he._specie_id = id_map[he._specie_id] or he._specie_id
 				end
 			end
 		end
 	end
 
 	-- 3. Restore population-level history with converted IDs.
+	-- When speciating, an entry whose species did not come back is DROPPED,
+	-- not kept under its old ID:
+	--   - species IDs restart at 1 in a fresh process, so an old ID can equal
+	--     a live species' new ID, and the entry would be counted (and later
+	--     evicted) against the wrong species;
+	--   - selection looks up the species of the chosen history entry, so an
+	--     entry with no live species would crash it.
+	-- While running, history only ever holds entries of live species (a
+	-- species goes extinct only when none remain), so dropping keeps that.
+	local speciating = data.species and genetic_population._species
 	genetic_population._history             = {}
-	genetic_population._history_fitness_sum = data.history_fitness_sum or 0
+	genetic_population._history_fitness_sum = 0
+	local dropped = 0
 	for _, he in ipairs(data.history) do
-		local ann = he.genome and ann_from(he.genome) or nil
-		genetic_population._history[#genetic_population._history+1] = {
-			_fitness   = he.fitness,
-			_genome    = ann and ann:get_genome() or nil,
-			_specie_id = id_map[he.specie_id] or he.specie_id,
-		}
+		local specie_id = he.specie_id
+		if speciating then specie_id = id_map[he.specie_id] end
+		if speciating and specie_id == nil then
+			dropped = dropped + 1
+		else
+			local ann = he.genome and ann_from(he.genome) or nil
+			genetic_population._history[#genetic_population._history+1] = {
+				_fitness   = he.fitness,
+				_genome    = ann and ann:get_genome() or nil,
+				_specie_id = specie_id,
+			}
+			genetic_population._history_fitness_sum =
+				genetic_population._history_fitness_sum + (he.fitness or 0)
+		end
+	end
+	if dropped > 0 then
+		print(string.format("[pop_io] restore dropped %d history entr%s of species that were not saved",
+			dropped, dropped == 1 and "y" or "ies"))
 	end
 
 	-- 4. Rebuild _species_history_count from the (now-converted) population
 	-- history.  Initialise every live species to 0 first, then count.
-	-- Entries from extinct (unmapped) species are skipped in the count so
-	-- their eviction from history does not trigger nil - 1 crashes.
 	genetic_population._species_history_count = {}
 	if genetic_population._species then
 		for id, sp in pairs(genetic_population._species) do
