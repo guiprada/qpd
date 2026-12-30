@@ -264,17 +264,23 @@ function pop_io.restore(genetic_population, data)
 			end
 		end
 
-		-- Convert old → new IDs in all species-level history entries.
+		-- Species-history entries always belong to their own species sp,
+		-- so they can be stamped directly with the new ID (no id_map lookup).
 		for _, sp in pairs(genetic_population._species) do
 			if sp and sp._history then
+				local new_id = sp:get_id()
 				for _, he in ipairs(sp._history) do
-					he._specie_id = id_map[he._specie_id] or he._specie_id
+					he._specie_id = new_id
 				end
 			end
 		end
 	end
 
 	-- 3. Restore population-level history with converted IDs.
+	-- Entries from extinct species get nil (no fallback): a fallback to the
+	-- old ID could collide with a new live species that happened to get the
+	-- same number from the fresh _species_count counter.  The nil-guard in
+	-- add_to_history and in the rebuild loop below already handles nil safely.
 	genetic_population._history             = {}
 	genetic_population._history_fitness_sum = data.history_fitness_sum or 0
 	for _, he in ipairs(data.history) do
@@ -282,7 +288,7 @@ function pop_io.restore(genetic_population, data)
 		genetic_population._history[#genetic_population._history+1] = {
 			_fitness   = he.fitness,
 			_genome    = ann and ann:get_genome() or nil,
-			_specie_id = id_map[he.specie_id] or he.specie_id,
+			_specie_id = id_map[he.specie_id],  -- nil for extinct species (intentional)
 		}
 	end
 
@@ -299,8 +305,8 @@ function pop_io.restore(genetic_population, data)
 		end
 	end
 	for _, he in ipairs(genetic_population._history) do
-		local sid = he._specie_id
-		if genetic_population._species_history_count[sid] ~= nil then
+		local sid = he._specie_id  -- nil for extinct-species entries
+		if sid ~= nil and genetic_population._species_history_count[sid] ~= nil then
 			genetic_population._species_history_count[sid] =
 				genetic_population._species_history_count[sid] + 1
 		end
