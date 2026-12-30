@@ -225,13 +225,17 @@ function pop_io.restore(genetic_population, data)
 		return ANN.from_genome_data(genome_data)
 	end
 
-	-- 2. Rebuild species.
+	-- 2. Rebuild species and build old-ID → new-ID mapping.
+	-- Each call to speciate() assigns a fresh ID from the global counter,
+	-- so saved IDs and restored IDs are always different.  All history
+	-- entries that reference species IDs must be converted, and
+	-- _species_history_count must be rebuilt from the converted entries.
+	local id_map = {}   -- old_id (number) → new_id (number)
 	if data.species and genetic_population._species then
 		for _, sp_data in ipairs(data.species) do
 			local leader_ann = ann_from(sp_data.leader_genome)
 
-			-- speciate() with force_new=true skips the compatibility check and
-			-- always creates a fresh _Species with leader_ann as its leader.
+			-- speciate() with force_new=true always creates a fresh _Species.
 			local new_specie = leader_ann:speciate(
 				genetic_population:get_species(),
 				genetic_population._specie_threshold,
@@ -240,8 +244,12 @@ function pop_io.restore(genetic_population, data)
 				genetic_population:new_specie(new_specie)
 			end
 
-			-- Restore species history.
 			local sp_obj = leader_ann._specie
+			if sp_obj and sp_data.id then
+				id_map[sp_data.id] = sp_obj:get_id()
+			end
+
+			-- Restore species history (IDs will be converted after the loop).
 			if sp_obj then
 				sp_obj._history             = {}
 				sp_obj._history_fitness_sum = sp_data.history_fitness_sum
@@ -250,14 +258,23 @@ function pop_io.restore(genetic_population, data)
 					sp_obj._history[#sp_obj._history+1] = {
 						_fitness   = he.fitness,
 						_genome    = ann:get_genome(),
-						_specie_id = he.specie_id,
+						_specie_id = he.specie_id,  -- converted below
 					}
+				end
+			end
+		end
+
+		-- Convert old → new IDs in all species-level history entries.
+		for _, sp in pairs(genetic_population._species) do
+			if sp and sp._history then
+				for _, he in ipairs(sp._history) do
+					he._specie_id = id_map[he._specie_id] or he._specie_id
 				end
 			end
 		end
 	end
 
-	-- 3. Restore population-level history.
+	-- 3. Restore population-level history with converted IDs.
 	genetic_population._history             = {}
 	genetic_population._history_fitness_sum = data.history_fitness_sum or 0
 	for _, he in ipairs(data.history) do
@@ -265,11 +282,31 @@ function pop_io.restore(genetic_population, data)
 		genetic_population._history[#genetic_population._history+1] = {
 			_fitness   = he.fitness,
 			_genome    = ann and ann:get_genome() or nil,
-			_specie_id = he.specie_id,
+			_specie_id = id_map[he.specie_id] or he.specie_id,
 		}
 	end
 
-	-- 4. Scalar counters.
+	-- 4. Rebuild _species_history_count from the (now-converted) population
+	-- history.  Initialise every live species to 0 first, then count.
+	-- Entries from extinct (unmapped) species are skipped in the count so
+	-- their eviction from history does not trigger nil - 1 crashes.
+	genetic_population._species_history_count = {}
+	if genetic_population._species then
+		for id, sp in pairs(genetic_population._species) do
+			if sp and not sp._extinct then
+				genetic_population._species_history_count[id] = 0
+			end
+		end
+	end
+	for _, he in ipairs(genetic_population._history) do
+		local sid = he._specie_id
+		if genetic_population._species_history_count[sid] ~= nil then
+			genetic_population._species_history_count[sid] =
+				genetic_population._species_history_count[sid] + 1
+		end
+	end
+
+	-- 5. Scalar counters.
 	genetic_population._count = data.count or 0
 
 	print(string.format("[pop_io] restored  gen=%d  species=%d  history=%d",
